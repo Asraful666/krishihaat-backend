@@ -1,4 +1,3 @@
-
 import mongoose from "mongoose";
 
 const connectDB = async (): Promise<void> => {
@@ -9,7 +8,11 @@ const connectDB = async (): Promise<void> => {
       throw new Error("MONGODB_URI is missing in .env file");
     }
 
-    await mongoose.connect(mongoURI);
+    const dbName = process.env.MONGODB_DB_NAME;
+
+    // Keep the Mongoose connection on the same database Better Auth uses,
+    // even when the connection string does not include a database path.
+    await mongoose.connect(mongoURI, dbName ? { dbName } : undefined);
 
     console.log("MongoDB connected successfully!");
     console.log(`Database: ${mongoose.connection.name}`);
