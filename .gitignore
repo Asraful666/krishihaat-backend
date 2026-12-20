@@ -3,3 +3,6 @@ dist/
 .env
 .env.*
 !.env.example
+# Local AI agent instructions
+AGENTS.md
+agent.md
