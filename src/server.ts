@@ -6,7 +6,10 @@ import morgan from "morgan";
 import cookieParser from "cookie-parser";
 import dotenv from "dotenv";
 
+import { toNodeHandler } from "better-auth/node";
+
 import connectDB from "./config/db.js";
+import { auth, connectAuthDB } from "./lib/auth.js";
 
 dotenv.config();
 
@@ -21,9 +24,13 @@ app.use(
   })
 );
 
+app.use(morgan("dev"));
+
+// Better Auth handler must be before express.json()
+app.all("/api/auth/{*any}", toNodeHandler(auth));
+
 app.use(express.json());
 app.use(cookieParser());
-app.use(morgan("dev"));
 
 app.get("/", (req, res) => {
   res.status(200).json({
@@ -44,6 +51,7 @@ const PORT = process.env.PORT || 5000;
 
 const startServer = async () => {
   await connectDB();
+  await connectAuthDB();
 
   app.listen(PORT, () => {
     console.log(`KrishiHaat Server running on port ${PORT}`);
