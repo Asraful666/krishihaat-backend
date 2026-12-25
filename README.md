@@ -138,7 +138,7 @@ missing.
 | `SSLCOMMERZ_STORE_ID` / `SSLCOMMERZ_STORE_PASSWORD` | for payments | Sandbox credentials from https://developer.sslcommerz.com |
 | `SSLCOMMERZ_IS_SANDBOX` | no | `true` for sandbox, `false` for live |
 | `GEMINI_API_KEY` | for AI | Server-side Gemini key (never expose to frontend) |
-| `GEMINI_MODEL` | no | Defaults to `gemini-2.5-flash` |
+| `GEMINI_MODEL` | no | Defaults to `gemini-3.5-flash-lite` |
 | `SEED_*` | no | Demo account emails/passwords used by `npm run seed` (defaults in `.env.example`) |
 
 > Without SSLCommerz credentials, `POST /api/orders` returns a clear `503` explaining payments are
