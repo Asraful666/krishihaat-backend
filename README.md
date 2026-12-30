@@ -335,6 +335,8 @@ Deployment URLs (fill after deploying):
 
 **Dev:** `typescript`, `tsx`, `supertest`, `@types/*`.
 
-## License
+## Author
 
-ISC (assignment project).
+**Md Asraful Islam**
+
+GitHub: https://github.com/Asraful666
