@@ -33,9 +33,6 @@ export const createOrderAndStartPayment = async (
     throw new ApiError(403, "Only buyers can place orders");
   }
 
-  // Fail fast before creating an order when payment credentials are missing.
-  assertPaymentConfigured();
-
   const batch = await Batch.findById(toObjectId(input.batchId, "Batch"));
   if (!batch) {
     throw new ApiError(404, "Harvest batch not found");
@@ -69,6 +66,10 @@ export const createOrderAndStartPayment = async (
       `Only ${batch.availableKg} kg is available for this batch`
     );
   }
+
+  // Fail before creating an order when payment credentials are missing,
+  // after business-rule validation so invalid requests still get their 400.
+  assertPaymentConfigured();
 
   // Always calculate the total on the server. Never trust a client amount.
   const totalAmount = roundMoney(
