@@ -45,10 +45,14 @@ const getConfig = (): SslCommerzConfig => {
     );
   }
 
-  const isSandbox = process.env.SSLCOMMERZ_IS_SANDBOX !== "false";
-  const baseUrl = isSandbox
-    ? "https://sandbox.sslcommerz.com"
-    : "https://securepay.sslcommerz.com";
+  // Preferred flag is SSLCOMMERZ_IS_LIVE ("true" => live, otherwise sandbox).
+  // SSLCOMMERZ_IS_SANDBOX=false is also honored for backwards compatibility.
+  const isLive =
+    process.env.SSLCOMMERZ_IS_LIVE?.trim().toLowerCase() === "true" ||
+    process.env.SSLCOMMERZ_IS_SANDBOX?.trim().toLowerCase() === "false";
+  const baseUrl = isLive
+    ? "https://securepay.sslcommerz.com"
+    : "https://sandbox.sslcommerz.com";
 
   return { storeId, storePassword, baseUrl };
 };

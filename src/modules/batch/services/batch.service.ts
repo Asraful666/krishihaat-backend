@@ -320,11 +320,13 @@ export const updateBatch = async (
     );
   }
 
+  const updates: Record<string, unknown> = {};
+
   if (input.harvestDate !== undefined) {
     if (!isFutureDate(input.harvestDate)) {
       throw new ApiError(400, "Harvest date must be in the future");
     }
-    batch.harvestDate = new Date(input.harvestDate);
+    updates.harvestDate = new Date(input.harvestDate);
   }
 
   if (input.cropId !== undefined && String(input.cropId) !== String(batch.cropId)) {
@@ -338,28 +340,83 @@ export const updateBatch = async (
         "This crop is inactive. Please choose an active crop."
       );
     }
-    batch.cropId = crop._id;
-    batch.cropName = crop.name;
-    batch.category = crop.category;
+    updates.cropId = crop._id;
+    updates.cropName = crop.name;
+    updates.category = crop.category;
   }
 
-  if (input.title !== undefined) batch.title = input.title;
-  if (input.description !== undefined) batch.description = input.description;
-  if (input.image !== undefined) batch.image = input.image;
-  if (input.district !== undefined) batch.district = input.district;
-  if (input.pricePerKg !== undefined) batch.pricePerKg = input.pricePerKg;
-  if (input.minOrderKg !== undefined) batch.minOrderKg = input.minOrderKg;
+  if (input.title !== undefined) updates.title = input.title;
+  if (input.description !== undefined) updates.description = input.description;
+  if (input.image !== undefined) updates.image = input.image;
+  if (input.district !== undefined) updates.district = input.district;
+  if (input.pricePerKg !== undefined) updates.pricePerKg = input.pricePerKg;
+  if (input.minOrderKg !== undefined) updates.minOrderKg = input.minOrderKg;
   if (input.deliveryCharge !== undefined) {
-    batch.deliveryCharge = input.deliveryCharge;
+    updates.deliveryCharge = input.deliveryCharge;
   }
 
-  if (input.totalKg !== undefined) {
-    batch.totalKg = nextTotalKg;
-    batch.availableKg = nextTotalKg - soldKg;
+  if (input.totalKg === undefined) {
+    if (Object.keys(updates).length === 0) {
+      return batch.toObject() as LeanBatch;
+    }
+    const updated = await Batch.findOneAndUpdate(
+      { _id: batch._id, status: "open" },
+      { $set: updates },
+      { returnDocument: "after", runValidators: true }
+    );
+    if (!updated) {
+      throw new ApiError(400, "Only open batches can be edited");
+    }
+    return updated.toObject() as LeanBatch;
   }
 
-  await batch.save();
-  return batch.toObject() as LeanBatch;
+  // Apply totalKg atomically: compute availableKg from the document's current
+  // stock at write time so a concurrent validated payment can never be undone
+  // (which could otherwise oversell the batch).
+  const updated = await Batch.findOneAndUpdate(
+    {
+      _id: batch._id,
+      status: "open",
+      $expr: {
+        $lte: [
+          { $subtract: ["$totalKg", "$availableKg"] },
+          nextTotalKg,
+        ],
+      },
+    },
+    [
+      {
+        $set: {
+          ...updates,
+          totalKg: nextTotalKg,
+          availableKg: {
+            $subtract: [
+              nextTotalKg,
+              { $subtract: ["$totalKg", "$availableKg"] },
+            ],
+          },
+        },
+      },
+    ],
+    { returnDocument: "after", updatePipeline: true }
+  );
+
+  if (!updated) {
+    const latest = await Batch.findById(batch._id).lean();
+    if (!latest) {
+      throw new ApiError(404, "Batch not found");
+    }
+    if (latest.status !== "open") {
+      throw new ApiError(400, "Only open batches can be edited");
+    }
+    const latestSoldKg = latest.totalKg - latest.availableKg;
+    throw new ApiError(
+      400,
+      `Total kg cannot be lower than the already sold quantity (${latestSoldKg} kg)`
+    );
+  }
+
+  return updated.toObject() as LeanBatch;
 };
 
 export const deleteBatch = async (

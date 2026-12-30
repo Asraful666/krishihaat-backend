@@ -73,6 +73,29 @@ interface SeedUser extends SeedUserInput {
 
 const createSeedUser = async (input: SeedUserInput): Promise<SeedUser> => {
   const email = input.email.toLowerCase();
+  const users = database.collection("user");
+
+  const existing = await users.findOne({ email });
+  if (existing) {
+    // Never overwrite an existing account's password or profile. Only make sure
+    // the configured demo account has the role/verification it needs.
+    await users.updateOne(
+      { _id: existing._id },
+      {
+        $set: {
+          role: input.role,
+          isVerified: input.isVerified,
+          emailVerified: true,
+          updatedAt: new Date(),
+        },
+      }
+    );
+    return {
+      ...input,
+      email,
+      id: String(existing.id ?? existing._id),
+    };
+  }
 
   // Better Auth sanitizes roles on sign-up, so admins are created as operators
   // first and then promoted directly in MongoDB.
@@ -91,7 +114,7 @@ const createSeedUser = async (input: SeedUserInput): Promise<SeedUser> => {
     },
   });
 
-  await database.collection("user").updateOne(
+  await users.updateOne(
     { email },
     {
       $set: {
@@ -726,18 +749,10 @@ const seed = async (): Promise<void> => {
   await connectDB();
   await connectAuthDB();
 
-  console.log("Clearing existing application data...");
-  await Promise.all([
-    Crop.deleteMany({}),
-    Batch.deleteMany({}),
-    Order.deleteMany({}),
-    Payment.deleteMany({}),
-    database.collection("user").deleteMany({}),
-    database.collection("session").deleteMany({}),
-    database.collection("account").deleteMany({}),
-  ]);
-
-  console.log("Creating demo accounts...");
+  // This seed is non-destructive and idempotent: it only creates missing demo
+  // documents (matched by email/name/title/tranId) and never deletes or resets
+  // existing users, crops, batches, orders or payments.
+  console.log("Ensuring demo accounts (existing accounts are reused)...");
   const admin = await createSeedUser({
     name: "KrishiHaat Admin",
     email: adminEmail,
@@ -816,26 +831,43 @@ const seed = async (): Promise<void> => {
     buyer2,
   };
 
-  console.log("Seeding crops...");
+  console.log("Ensuring crops...");
   const cropsByName = new Map<string, CropSeed & { id: mongoose.Types.ObjectId }>();
 
   for (const cropSeed of cropSeeds) {
-    const crop = await Crop.create({
-      name: cropSeed.name,
-      category: cropSeed.category,
-      image: wikiImage(cropSeed.imageFile),
-      season: cropSeed.season,
-      description: cropSeed.description,
-      isActive: true,
-    });
+    let crop = await Crop.findOne({ name: cropSeed.name });
+    if (!crop) {
+      crop = await Crop.create({
+        name: cropSeed.name,
+        category: cropSeed.category,
+        image: wikiImage(cropSeed.imageFile),
+        season: cropSeed.season,
+        description: cropSeed.description,
+        isActive: true,
+      });
+    }
     cropsByName.set(cropSeed.name, {
       ...cropSeed,
       id: crop._id as mongoose.Types.ObjectId,
     });
   }
 
-  console.log("Seeding harvest batches...");
+  console.log("Ensuring harvest batches...");
   const batchesBySlug = new Map<string, SeededBatch>();
+
+  // Seed orders in confirmed/dispatched/delivered states have already consumed
+  // stock, so batches created for the first time start with that stock reserved.
+  const seededSoldBySlug = new Map<string, number>();
+  for (const orderSeed of orderSeeds) {
+    if (
+      ["confirmed", "dispatched", "delivered"].includes(orderSeed.status)
+    ) {
+      seededSoldBySlug.set(
+        orderSeed.batchSlug,
+        (seededSoldBySlug.get(orderSeed.batchSlug) ?? 0) + orderSeed.quantityKg
+      );
+    }
+  }
 
   for (const batchSeed of batchSeeds) {
     const crop = cropsByName.get(batchSeed.cropName);
@@ -846,26 +878,33 @@ const seed = async (): Promise<void> => {
     const operator = usersByKey[batchSeed.operatorKey];
     const harvestDate = daysFromNow(batchSeed.harvestOffsetDays);
 
-    const batch = await Batch.create({
-      cropId: crop.id,
-      cropName: crop.name,
-      category: crop.category,
-      title: batchSeed.title,
-      description: batchSeed.description,
-      image: wikiImage(crop.imageFile),
-      district: batchSeed.district,
-      harvestDate,
-      totalKg: batchSeed.totalKg,
-      availableKg: batchSeed.totalKg,
-      pricePerKg: batchSeed.pricePerKg,
-      minOrderKg: batchSeed.minOrderKg,
-      deliveryCharge: batchSeed.deliveryCharge,
-      status: batchSeed.status,
-      operatorName: operator.name,
+    let batch = await Batch.findOne({
       operatorEmail: operator.email,
-      farmName: operator.farmName || operator.name,
-      createdAt: daysFromNow(-batchSeed.createdDaysAgo, 8),
+      title: batchSeed.title,
     });
+    if (!batch) {
+      const soldKg = seededSoldBySlug.get(batchSeed.slug) ?? 0;
+      batch = await Batch.create({
+        cropId: crop.id,
+        cropName: crop.name,
+        category: crop.category,
+        title: batchSeed.title,
+        description: batchSeed.description,
+        image: wikiImage(crop.imageFile),
+        district: batchSeed.district,
+        harvestDate,
+        totalKg: batchSeed.totalKg,
+        availableKg: Math.max(0, batchSeed.totalKg - soldKg),
+        pricePerKg: batchSeed.pricePerKg,
+        minOrderKg: batchSeed.minOrderKg,
+        deliveryCharge: batchSeed.deliveryCharge,
+        status: batchSeed.status,
+        operatorName: operator.name,
+        operatorEmail: operator.email,
+        farmName: operator.farmName || operator.name,
+        createdAt: daysFromNow(-batchSeed.createdDaysAgo, 8),
+      });
+    }
 
     batchesBySlug.set(batchSeed.slug, {
       id: batch._id as mongoose.Types.ObjectId,
@@ -877,7 +916,7 @@ const seed = async (): Promise<void> => {
     });
   }
 
-  console.log("Seeding orders and payments...");
+  console.log("Ensuring orders and payments...");
   const ordersByTranId = new Map<
     string,
     { id: mongoose.Types.ObjectId; totalAmount: number }
@@ -892,125 +931,118 @@ const seed = async (): Promise<void> => {
     const buyer = usersByKey[orderSeed.buyerKey];
     const operator = usersByKey[batch.operatorKey];
 
-    const totalAmount = roundMoney(
-      orderSeed.quantityKg * batch.pricePerKg + batch.deliveryCharge
-    );
-
-    const order = await Order.create({
-      batchId: batchEntry.id,
-      batchTitle: batch.title,
-      cropName: batch.cropName,
-      image: batch.cropImage,
-      harvestDate: daysFromNow(batch.harvestOffsetDays),
-      operatorEmail: operator.email,
-      farmName: operator.farmName || operator.name,
-      buyerName: buyer.name,
-      buyerEmail: buyer.email,
-      buyerPhone: buyer.phone,
-      deliveryAddress: buyer.address,
-      deliveryDistrict: buyer.district,
-      quantityKg: orderSeed.quantityKg,
-      pricePerKg: batch.pricePerKg,
-      deliveryCharge: batch.deliveryCharge,
-      totalAmount,
-      status: orderSeed.status,
-      paymentStatus: orderSeed.paymentStatus,
-      tranId: orderSeed.tranId,
-      createdAt: orderSeed.createdAt,
-    });
-
-    ordersByTranId.set(orderSeed.tranId, {
-      id: order._id as mongoose.Types.ObjectId,
-      totalAmount,
-    });
-
-    if (orderSeed.paymentRecord) {
-      await Payment.create({
-        orderId: order._id,
+    let order = await Order.findOne({ tranId: orderSeed.tranId });
+    if (!order) {
+      const totalAmount = roundMoney(
+        orderSeed.quantityKg * batch.pricePerKg + batch.deliveryCharge
+      );
+      order = await Order.create({
         batchId: batchEntry.id,
-        tranId: orderSeed.tranId,
-        valId:
-          orderSeed.paymentRecord === "VALID"
-            ? `SEEDVAL-${orderSeed.tranId}`
-            : "",
-        amount: totalAmount,
-        currency: "BDT",
-        status: orderSeed.paymentRecord,
-        cardType:
-          orderSeed.paymentRecord === "VALID"
-            ? orderSeed.cardType || "SSLCommerz"
-            : "",
-        buyerEmail: buyer.email,
-        operatorEmail: operator.email,
+        batchTitle: batch.title,
         cropName: batch.cropName,
+        image: batch.cropImage,
+        harvestDate: daysFromNow(batch.harvestOffsetDays),
+        operatorEmail: operator.email,
+        farmName: operator.farmName || operator.name,
+        buyerName: buyer.name,
+        buyerEmail: buyer.email,
+        buyerPhone: buyer.phone,
+        deliveryAddress: buyer.address,
+        deliveryDistrict: buyer.district,
+        quantityKg: orderSeed.quantityKg,
+        pricePerKg: batch.pricePerKg,
+        deliveryCharge: batch.deliveryCharge,
+        totalAmount,
+        status: orderSeed.status,
+        paymentStatus: orderSeed.paymentStatus,
+        tranId: orderSeed.tranId,
         createdAt: orderSeed.createdAt,
       });
     }
-  }
 
-  console.log("Adjusting batch stock for seeded confirmed orders...");
-  const soldByBatch = new Map<string, number>();
-  for (const orderSeed of orderSeeds) {
-    if (
-      ["confirmed", "dispatched", "delivered"].includes(orderSeed.status)
-    ) {
-      soldByBatch.set(
-        orderSeed.batchSlug,
-        (soldByBatch.get(orderSeed.batchSlug) ?? 0) + orderSeed.quantityKg
-      );
+    const orderEntry = {
+      id: order._id as mongoose.Types.ObjectId,
+      totalAmount: Number(order.totalAmount),
+    };
+    ordersByTranId.set(orderSeed.tranId, orderEntry);
+
+    if (orderSeed.paymentRecord) {
+      const existingPayment = await Payment.findOne({
+        tranId: orderSeed.tranId,
+        status: orderSeed.paymentRecord,
+      });
+      if (!existingPayment) {
+        await Payment.create({
+          orderId: orderEntry.id,
+          batchId: batchEntry.id,
+          tranId: orderSeed.tranId,
+          valId:
+            orderSeed.paymentRecord === "VALID"
+              ? `SEEDVAL-${orderSeed.tranId}`
+              : "",
+          amount: orderEntry.totalAmount,
+          currency: "BDT",
+          status: orderSeed.paymentRecord,
+          cardType:
+            orderSeed.paymentRecord === "VALID"
+              ? orderSeed.cardType || "SSLCommerz"
+              : "",
+          buyerEmail: buyer.email,
+          operatorEmail: operator.email,
+          cropName: batch.cropName,
+          createdAt: orderSeed.createdAt,
+        });
+      }
     }
   }
 
-  for (const [slug, soldKg] of soldByBatch.entries()) {
-    const batchEntry = batchesBySlug.get(slug);
+  console.log("Ensuring delivered-order reviews and ratings...");
+  for (const batchSeed of batchSeeds) {
+    const batchEntry = batchesBySlug.get(batchSeed.slug);
     if (!batchEntry) continue;
-    const { doc } = batchEntry;
-    await Batch.updateOne(
-      { _id: batchEntry.id },
-      { $set: { availableKg: Math.max(0, doc.totalKg - soldKg) } }
+
+    const batchReviews = reviewSeeds.filter(
+      (reviewSeed) => reviewSeed.batchSlug === batchSeed.slug
     );
-  }
+    if (batchReviews.length === 0) continue;
 
-  console.log("Seeding delivered-order reviews and ratings...");
-  const reviewsByBatch = new Map<string, BatchReviewRecord[]>();
-  for (const reviewSeed of reviewSeeds) {
-    const batchEntry = batchesBySlug.get(reviewSeed.batchSlug);
-    const orderEntry = ordersByTranId.get(reviewSeed.tranId);
-    const buyer = usersByKey[reviewSeed.buyerKey];
-    if (!batchEntry || !orderEntry) continue;
+    const batchDoc = await Batch.findById(batchEntry.id);
+    if (!batchDoc) continue;
 
-    const list = reviewsByBatch.get(reviewSeed.batchSlug) ?? [];
-    list.push({
-      orderId: orderEntry.id,
-      userId: buyer.id,
-      buyerName: buyer.name,
-      rating: reviewSeed.rating,
-      comment: reviewSeed.comment,
-      createdAt: reviewSeed.createdAt,
-    });
-    reviewsByBatch.set(reviewSeed.batchSlug, list);
-  }
+    let changed = false;
+    for (const reviewSeed of batchReviews) {
+      const orderEntry = ordersByTranId.get(reviewSeed.tranId);
+      const buyer = usersByKey[reviewSeed.buyerKey];
+      if (!orderEntry) continue;
+      const exists = batchDoc.reviews.some(
+        (review: BatchReviewRecord) =>
+          String(review.orderId) === String(orderEntry.id)
+      );
+      if (exists) continue;
 
-  for (const [slug, reviews] of reviewsByBatch.entries()) {
-    const batchEntry = batchesBySlug.get(slug);
-    if (!batchEntry) continue;
-    const ratingSum = reviews.reduce((sum, review) => sum + review.rating, 0);
-    const ratingCount = reviews.length;
-    const rating = ratingCount
-      ? Math.round((ratingSum / ratingCount) * 10) / 10
-      : 0;
+      batchDoc.reviews.push({
+        orderId: orderEntry.id,
+        userId: buyer.id,
+        buyerName: buyer.name,
+        rating: reviewSeed.rating,
+        comment: reviewSeed.comment,
+        createdAt: reviewSeed.createdAt,
+      });
+      changed = true;
+    }
 
-    await Batch.updateOne(
-      { _id: batchEntry.id },
-      {
-        $set: {
-          reviews,
-          ratingSum,
-          ratingCount,
-          rating,
-        },
-      }
-    );
+    if (changed) {
+      batchDoc.ratingSum = batchDoc.reviews.reduce(
+        (sum: number, review: BatchReviewRecord) => sum + review.rating,
+        0
+      );
+      batchDoc.ratingCount = batchDoc.reviews.length;
+      batchDoc.rating =
+        batchDoc.ratingCount > 0
+          ? Math.round((batchDoc.ratingSum / batchDoc.ratingCount) * 10) / 10
+          : 0;
+      await batchDoc.save();
+    }
   }
 
   const [
