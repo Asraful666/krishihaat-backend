@@ -12,14 +12,14 @@ reserved **only after a validated payment**, so the platform never oversells.
 | Project | KrishiHaat — Farm-to-Home Harvest Pre-Order Platform |
 | Backend repository | https://github.com/Asraful666/krishihaat-backend |
 | Frontend repository | https://github.com/Asraful666/krishihaat-frontend |
-| Frontend live URL | `_<your-deployed-frontend-url>_` (set after deploying the frontend to Vercel) |
-| Backend live URL | `_<your-deployed-api-url>_` (set after deploying this API with production env vars) |
+| Frontend live URL | https://krishihaat-frontend-five.vercel.app |
+| Backend live URL | https://krishihaat-backend-ecru.vercel.app |
 | Admin credentials (seeded) | `admin@krishihaat.test` / `Admin123` |
 | Verified operator (seeded) | `operator@krishihaat.test` / `Operator123` |
 | Buyer (seeded) | `buyer@krishihaat.test` / `Buyer123` |
 
-> The demo accounts above are created by `npm run seed` and can be overridden with `SEED_*` env vars.
-> Change the passwords before using them on a public deployment.
+> The demo accounts above are active on the live deployment for evaluator testing and are created by
+> `npm run seed` (override with `SEED_*` env vars). Change the passwords for a real production launch.
 
 ## Tech Stack
 
