@@ -6,3 +6,4 @@ dist/
 # Local AI agent instructions
 AGENTS.md
 agent.md
+.vercel
