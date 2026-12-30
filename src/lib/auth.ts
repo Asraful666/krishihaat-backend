@@ -34,10 +34,22 @@ const mongoClient = new MongoClient(mongoURI);
 
 export const database = mongoClient.db(databaseName);
 
-export const connectAuthDB = async (): Promise<void> => {
-  await mongoClient.connect();
+let authConnectPromise: Promise<void> | null = null;
 
-  console.log("Better Auth MongoDB connected!");
+export const connectAuthDB = async (): Promise<void> => {
+  if (!authConnectPromise) {
+    authConnectPromise = mongoClient
+      .connect()
+      .then(() => {
+        console.log("Better Auth MongoDB connected!");
+      })
+      .catch((error) => {
+        authConnectPromise = null;
+        throw error;
+      });
+  }
+
+  await authConnectPromise;
 };
 
 const googleClientId = process.env.GOOGLE_CLIENT_ID;

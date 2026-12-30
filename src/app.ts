@@ -6,7 +6,8 @@ import morgan from "morgan";
 import cookieParser from "cookie-parser";
 import { toNodeHandler } from "better-auth/node";
 
-import { auth } from "./lib/auth.js";
+import connectDB from "./config/db.js";
+import { auth, connectAuthDB } from "./lib/auth.js";
 import authRoutes from "./modules/auth/routes/auth.routes.js";
 import cropRoutes from "./modules/crop/routes/crop.routes.js";
 import batchRoutes from "./modules/batch/routes/batch.routes.js";
@@ -51,6 +52,37 @@ if (process.env.NODE_ENV !== "test") {
   app.use(morgan("dev"));
 }
 
+app.get("/", (_req, res) => {
+  res.status(200).json({
+    success: true,
+    message: "Welcome to KrishiHaat API",
+  });
+});
+
+app.get("/api/health", (_req, res) => {
+  res.status(200).json({
+    success: true,
+    message: "KrishiHaat Server is running",
+    timestamp: new Date().toISOString(),
+  });
+});
+
+// Serverless platforms (Vercel) invoke the exported app directly instead of
+// running src/server.ts, so establish the MongoDB connections per request
+// (cached after the first successful connection).
+app.use(async (_req, res, next) => {
+  try {
+    await Promise.all([connectDB(), connectAuthDB()]);
+    next();
+  } catch (error) {
+    console.error("Database connection failed:", error);
+    res.status(503).json({
+      success: false,
+      message: "Database connection is not available",
+    });
+  }
+});
+
 // Better Auth handler must be mounted BEFORE express.json()/cookieParser().
 app.all("/api/auth/{*any}", toNodeHandler(auth));
 
@@ -67,21 +99,6 @@ app.use("/api/payments", paymentRoutes);
 app.use("/api/operator", operatorRoutes);
 app.use("/api/admin", adminRoutes);
 app.use("/api/ai", aiRoutes);
-
-app.get("/", (_req, res) => {
-  res.status(200).json({
-    success: true,
-    message: "Welcome to KrishiHaat API",
-  });
-});
-
-app.get("/api/health", (_req, res) => {
-  res.status(200).json({
-    success: true,
-    message: "KrishiHaat Server is running",
-    timestamp: new Date().toISOString(),
-  });
-});
 
 app.use(notFoundHandler);
 app.use(errorHandler);
